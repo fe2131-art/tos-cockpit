@@ -1,0 +1,335 @@
+# ============================================================
+# cockpit (Cockpit Core) core-2.14.2 for TOS 7 (#1136)
+# - Upstream: https://github.com/Cockpit-HQ/Cockpit
+#   (MIT; LICENSE at the release tag v2.14.2: 1,124 B,
+#   sha256 f1f409c4ee905a6a72c5b55c1334ee5c2628ae251953262b9b765714ac7421f8,
+#   the canonical MIT text. No carve-out, no commercial
+#   licence. See research/terramaster-apps-1136.md section 2.)
+# - Image: cockpithq/cockpit:core-2.14.2 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-30:
+#   amd64 437,243,576 B
+#   sha256:f1cd8f0d739f366a73aae37e6cfbb2c64f5d1b3d0a9eb7390108592600564384,
+#   arm64 421,541,927 B
+#   sha256:2c7a3634ff18f1f9a8bcfcdcb06daca1b2a13e2bdb2abc63ffb0d66d45c35c16;
+#   manifest index sha256:e2b2b068b4c5198b2074c44a8c6451cff7b279045001123e8943b6f8cae7396a.
+#   The version tag core-2.14.2 is pinned; it is the semver
+#   max core tag (160 Hub tags checked, both pages).
+#   The pro-* tags are the paid edition and are NOT used.
+#   The image config (both arches) says
+#   User null (root default), WorkingDir "/app",
+#   Entrypoint ["docker-php-entrypoint"] (the stock php
+#   image script: argument completion + exec only, no user
+#   switch, no /etc writes), Cmd ["--config",
+#   "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"],
+#   ExposedPorts 2019/tcp, 443/tcp, 443/udp, 80/tcp,
+#   Volumes /var/www/html/.spaces and
+#   /var/www/html/storage, HEALTHCHECK curl -f
+#   http://localhost:2019/metrics (interval, timeout,
+#   start-period and retries are all unset), Env
+#   XDG_CONFIG_HOME=/config, XDG_DATA_HOME=/data,
+#   SERVER_NAME=http://, PHP 8.4.29. Labels are
+#   FrankenPHP base-image labels only (title "FrankenPHP",
+#   version "v1.14.2", licenses "MIT"); the licence is
+#   judged from the repo LICENSE text, not the labels.
+#   History (64 entries, both arches) shows the
+#   FrankenPHP 1.14.2 base, `setcap
+#   cap_net_bind_service=+ep /usr/local/bin/frankenphp`
+#   (uid 1000 can bind port 80), build args
+#   COCKPIT_VERSION=2.14.2 COCKPIT_TARGET=core
+#   FRANKENPHP_MODE=classic, and the Cockpit code
+#   downloaded from files.getcockpit.com. No USER, no
+#   privileged / host network / docker.sock / device in
+#   history, and no adduser/usermod: there is no uid 1000
+#   user in the image, so the numeric uid is used.
+#   The old image agentejo/cockpit 0.12.2 (amd64 only,
+#   stopped 2021-09, rejected in pool 20261210d) is NOT
+#   used; this is a new-facts re-proposal (new major v2,
+#   new namespace cockpithq/cockpit, both arches, upstream
+#   active). The repo-root Dockerfile is the Apache one
+#   and is NOT the Hub image's Dockerfile; the Hub
+#   image's build context (./src/Caddyfile,
+#   ./src/config.php) is not in the public app repo, so
+#   the Caddyfile and the shipped config.php are read
+#   from the rootfs in bootcheck Phase D before the
+#   wrapper is finalised (see research section 3).
+# - License: MIT (AppSpec license_name).
+# - Single container, ONE published port: Web UI + API on
+#   80 inside, 19751 on the NAS (coordinator's allocation
+#   for #1136). The x-app-meta web port is 19751, the
+#   review entry. 443/tcp is not used (SERVER_NAME=http://
+#   means no TLS) and 2019/tcp is the Caddy admin API
+#   (the image healthcheck's probe target); neither is
+#   published to the host. The F8 flag (multiple exposed
+#   ports) is answered by publishing only port 80.
+# - Non-root: the image runs as root by default (no USER).
+#   This package makes it explicit with user "1000:1000"
+#   (numeric uid; no passwd entry is needed). No
+#   root_exemption is needed: root is avoided, so V1 does
+#   not apply. cap_add is not needed (port 80 is covered
+#   by the frankenphp file capability; 443 is unused).
+#   The stock entrypoint only execs (see above), so the
+#   wrapper reuses it instead of reimplementing it.
+# - No default password: the panel starts uninstalled and
+#   the first visitor creates the admin account at
+#   /install (email required, password min 8 chars, the
+#   form suggests a random 12-character password). Until
+#   then anyone on the LAN can create the admin account
+#   (upstream's own design, same as LazyBackup #1134).
+#   The .lang and Remarks say to open /install right
+#   after first start. No literal secret is in this file
+#   (F10). The password hash lives in SQLite
+#   (/var/www/html/storage/data).
+# - Sec-key: the built-in default sec-key is a public
+#   constant in upstream source (bootstrap.php) and the
+#   install page itself warns about it. The wrapper
+#   therefore generates a random 64-hex-character sec-key
+#   on first start and writes it into config/config.php
+#   (mode 600), reusing the stored key (config/.sec-key)
+#   on later starts. A config.php the user wrote
+#   themselves (no wrapper marker) is left untouched.
+# - D18 fallback (live dir): if the TOS review lab creates
+#   appdata root-owned, uid 1000 cannot write storage or
+#   .spaces and /install fails its writability checks.
+#   The wrapper therefore probes writability of each
+#   mount with a touch probe and, when storage is not
+#   writable, redirects it via config.php path overrides
+#   (paths + database + memory + search servers, which
+#   bootstrap.php merges with array_replace_recursive)
+#   to a live dir under /tmp (D18; data in the live dir
+#   does not survive a container recreation and a
+#   fallback start has an empty uploads store -- only
+#   storage/data is imported). /config and /data are
+#   redirected with XDG_CONFIG_HOME / XDG_DATA_HOME
+#   environment variables instead (no config.php write
+#   needed for Caddy). On a normal install the mounts are
+#   writable and the fallback never fires. If the config
+#   mount itself is not writable and no config.php
+#   exists, the wrapper refuses to start (fail-closed)
+#   rather than running with the public default sec-key.
+#   This design differs from the Tile38 -2 / Pluton -2 /
+#   GOFF -3 live-dir fallbacks (config.php overrides +
+#   storage/data only, no uploads copied), but it is
+#   still Phase C's decision point in the boot check: if
+#   the fallback itself breaks startup, redesign before
+#   submitting -- the same implementation is NOT reused
+#   unverified (Tile38/Pluton/GOFF lesson).
+# - Volumes: five mounts, all under the TOS appdata tree.
+#   /var/www/html/storage holds data/ (SQLite/mongolite),
+#   cache/, tmp/, uploads/. /var/www/html/.spaces holds
+#   multi-tenant spaces (optional feature). /var/www/html/
+#   config holds config.php (the generated sec-key).
+#   /config and /data are Caddy's XDG directories
+#   (autosave, certificates); the image creates them as
+#   empty root-owned dirs, so this package mounts
+#   writable appdata dirs over them.
+# - Update check: none runs by itself. The Updater module
+#   contacts files.getcockpit.com only when a super-admin
+#   opens Settings -> Updater; there is no telemetry and
+#   no analytics (upstream source, research section 6).
+#   In-app updates write into the code directory and will
+#   fail as uid 1000 when it is root-owned; updates are
+#   done by raising the package version instead.
+# - MongoDB / Redis are optional and not used: the
+#   built-in SQLite (mongolite) database is used
+#   (storage/data). No second service, no docker.sock.
+# - Healthcheck: the image ships one (curl localhost:2019
+#   /metrics, no intervals set). The compose uses the app
+#   probe instead (curl -fsSL http://127.0.0.1/install):
+#   200 before install, 302 to the login page after
+#   install (hence -L). Not a --version probe. curl is in
+#   the image. start_period 120s covers first start; the
+#   boot check measures the real time to healthy and 120s
+#   is adjusted here if it proves wrong.
+# - read_only is NOT set (not a TOS package requirement;
+#   the app writes its state to /var/www/html/storage by
+#   design).
+# - stop_grace_period 30s (FrankenPHP shutdown is
+#   normally a few seconds. The boot check measures the
+#   real shutdown time and 30s is raised here if it proves
+#   too short).
+# - Test-port override (harness only): COCKPIT_PORT
+#   defaults to 80. The boot check sets it to a test port
+#   (19093). The package itself never sets it. The
+#   override works by exporting SERVER_NAME=
+#   http://:<port>; this assumes the image Caddyfile uses
+#   {$SERVER_NAME}, which bootcheck Phase D confirms by
+#   reading /etc/frankenphp/Caddyfile from the rootfs.
+# - Ports note (allocation): host 19751 is the
+#   coordinator's allocation for #1136 (inventory file
+#   20261230ax: next allocation #1136+, port 19751+). The
+#   3-point port match (compose / .lang / research) is a
+#   verify gate.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: cockpithq/cockpit:core-2.14.2
+    container_name: __APP_ID__
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/__APP_ID__/spaces:/var/www/html/.spaces
+      - /Volume1/DockerAppData/__APP_ID__/config:/var/www/html/config
+      - /Volume1/DockerAppData/__APP_ID__/caddy-config:/config
+      - /Volume1/DockerAppData/__APP_ID__/caddy-data:/data
+    ports:
+      - "19751:80"
+    # Wrapper entrypoint (sh -c: the image is Debian, so
+    # /bin/sh exists; there is no tini in the image).
+    # It (1) touch-probes writability of the five mounts
+    # (/var/www/html/storage, .spaces, config, /config,
+    # /data), (2) redirects Caddy's XDG directories with
+    # environment variables when /config or /data is not
+    # writable, (3) when storage is not writable,
+    # redirects it via config.php overrides to a live dir
+    # under /tmp (D18; only storage/data is imported,
+    # uploads are not), (4) generates a random sec-key
+    # on first start and writes config.php (mode 600),
+    # reusing the stored key on later starts, and refuses
+    # to start (fail-closed) when the config mount is not
+    # writable and no config.php exists, (5) exports
+    # SERVER_NAME with the harness test port when
+    # COCKPIT_PORT is set (default 80; the package itself
+    # never sets it), (6) records the effective storage /
+    # config / sec-key paths in /tmp/cockpit-dirs for
+    # diagnostics, and (7) then execs the stock php
+    # entrypoint (/usr/local/bin/docker-php-entrypoint)
+    # with `frankenphp run --config
+    # /etc/frankenphp/Caddyfile --adapter caddyfile` (the
+    # stock CMD). No sed is used in the wrapper (the YAML
+    # double-quoted-scalar sed `a\` trap of 2026-12-27
+    # cannot fire).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # WRAPPER-BEGIN
+        set -eu
+        export HOME=/tmp
+        export TZ=UTC
+        PORT="${COCKPIT_PORT:-80}"
+        LIVE_BASE="/tmp/cockpit-live"
+        STORAGE_DIR="/var/www/html/storage"
+        SPACES_DIR="/var/www/html/.spaces"
+        CONFIG_DIR="/var/www/html/config"
+        probe() {
+          if touch "$1/.cockpit-write-probe" 2>/dev/null; then
+            rm -f "$1/.cockpit-write-probe"
+            return 0
+          else
+            return 1
+          fi
+        }
+        if probe "/config"; then
+          :
+        else
+          echo "[cockpit-wrapper] WARNING: /config is not writable (TOS appdata root-owned?); using live dir /tmp/cockpit-live/caddy-config" >&2
+          mkdir -p "$LIVE_BASE/caddy-config"
+          export XDG_CONFIG_HOME="$LIVE_BASE/caddy-config"
+        fi
+        if probe "/data"; then
+          :
+        else
+          echo "[cockpit-wrapper] WARNING: /data is not writable (TOS appdata root-owned?); using live dir /tmp/cockpit-live/caddy-data" >&2
+          mkdir -p "$LIVE_BASE/caddy-data"
+          export XDG_DATA_HOME="$LIVE_BASE/caddy-data"
+        fi
+        STORAGE_LIVE=0
+        if probe "$STORAGE_DIR"; then
+          :
+        else
+          echo "[cockpit-wrapper] WARNING: /var/www/html/storage is not writable (TOS appdata root-owned?); using live dir /tmp/cockpit-live/storage -- data stored there will NOT survive a container recreation and this start has an empty uploads store" >&2
+          mkdir -p "$LIVE_BASE/storage/data" "$LIVE_BASE/storage/cache" "$LIVE_BASE/storage/tmp" "$LIVE_BASE/storage/uploads"
+          if [ -d "$STORAGE_DIR/data" ] && [ -r "$STORAGE_DIR/data" ]; then
+            for f in "$STORAGE_DIR/data"/*; do
+              if [ -f "$f" ] && [ -r "$f" ]; then
+                cp "$f" "$LIVE_BASE/storage/data/" 2>/dev/null && chmod 600 "$LIVE_BASE/storage/data/$(basename "$f")" 2>/dev/null || echo "[cockpit-wrapper] WARNING: could not import $f" >&2
+              fi
+            done
+          fi
+          chmod -R u+w "$LIVE_BASE/storage" 2>/dev/null
+          STORAGE_LIVE=1
+        fi
+        if probe "$SPACES_DIR"; then
+          :
+        else
+          echo "[cockpit-wrapper] WARNING: /var/www/html/.spaces is not writable; spaces cannot be created on this start (the default space is unaffected)" >&2
+        fi
+        if probe "$CONFIG_DIR"; then
+          if [ -f "$CONFIG_DIR/config.php" ] && ! grep -q "TOS cockpit wrapper" "$CONFIG_DIR/config.php" 2>/dev/null; then
+            echo "[cockpit-wrapper] WARNING: a custom config.php was found; leaving it untouched (sec-key and storage paths are user-managed, D18 fallback is unavailable)" >&2
+          else
+            SEC_KEY=""
+            KEY_FILE="$CONFIG_DIR/.sec-key"
+            if [ -f "$KEY_FILE" ]; then
+              SEC_KEY=$(cat "$KEY_FILE" 2>/dev/null || true)
+            fi
+            if [ -z "$SEC_KEY" ]; then
+              SEC_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+              printf '%s' "$SEC_KEY" > "$KEY_FILE" && chmod 600 "$KEY_FILE"
+              echo "[cockpit-wrapper] generated a random sec-key" >&2
+            fi
+            {
+              echo "<?php"
+              echo "// generated by the TOS cockpit wrapper; do not edit the sec-key line by hand"
+              echo "return ["
+              echo "    'sec-key' => '$SEC_KEY',"
+              if [ "$STORAGE_LIVE" = "1" ]; then
+                echo "    'database' => ['server' => 'mongolite://$LIVE_BASE/storage/data', 'options' => ['db' => 'app'], 'driverOptions' => []],"
+                echo "    'memory' => ['server' => 'redislite://$LIVE_BASE/storage/data/app.memory.sqlite', 'options' => []],"
+                echo "    'search' => ['server' => 'indexlite://$LIVE_BASE/storage/data', 'options' => []],"
+                echo "    'paths' => ['#storage' => '$LIVE_BASE/storage', '#config' => '$CONFIG_DIR', '#cache' => '$LIVE_BASE/storage/cache', '#tmp' => '$LIVE_BASE/storage/tmp', '#uploads' => '$LIVE_BASE/storage/uploads'],"
+              fi
+              echo "];"
+            } > "$CONFIG_DIR/config.php"
+            chmod 600 "$CONFIG_DIR/config.php"
+          fi
+        else
+          if [ -f "$CONFIG_DIR/config.php" ]; then
+            echo "[cockpit-wrapper] WARNING: /var/www/html/config is not writable; using the existing config.php as-is (sec-key cannot be verified)" >&2
+          else
+            echo "[cockpit-wrapper] FATAL: /var/www/html/config is not writable and no config.php exists; refusing to start with the public default sec-key" >&2
+            exit 1
+          fi
+        fi
+        if [ "$PORT" != "80" ]; then
+          export SERVER_NAME="http://:${PORT}"
+        fi
+        EFFECTIVE_STORAGE="$STORAGE_DIR"
+        if [ "$STORAGE_LIVE" = "1" ]; then
+          EFFECTIVE_STORAGE="$LIVE_BASE/storage"
+        fi
+        {
+          echo "STORAGE_DIR=$EFFECTIVE_STORAGE"
+          echo "CONFIG_DIR=$CONFIG_DIR"
+          echo "SEC_KEY_FILE=$CONFIG_DIR/.sec-key"
+        } > /tmp/cockpit-dirs
+        # frankenphp resolves its document root from the
+        # Caddyfile, but a chroot lands in / so cd
+        # explicitly (no-op in the container, required in
+        # chroot).
+        cd /app
+        exec /usr/local/bin/docker-php-entrypoint frankenphp run --config /etc/frankenphp/Caddyfile --adapter caddyfile
+        # WRAPPER-END
+    # Healthcheck: the app probe (not the image's own
+    # 2019/metrics probe, which only proves FrankenPHP is
+    # up). /install answers 200 before install and 302 to
+    # the login page after install, hence -L. Not a
+    # --version probe. curl is in the image.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsSL http://127.0.0.1/install || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 19751
+    protocol: http
